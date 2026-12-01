@@ -47,4 +47,13 @@ public final class TaskStore {
     public static void setLang(Context c, String lang) {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_LANG, lang).apply();
     }
+
+    /** "offline" (on-device models) or "google". */
+    public static String getEngine(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("speech_engine", "offline");
+    }
+
+    public static void setEngine(Context c, String engine) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("speech_engine", engine).apply();
+    }
 }
