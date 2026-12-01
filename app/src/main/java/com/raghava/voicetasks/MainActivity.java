@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_SPEECH = 42;
     private static final int REQ_NOTIF = 43;
+    private static final int REQ_MIC = 44;
 
     private static final String[] FILTERS = {"All", "Today", "Upcoming", "Overdue", "Urgent",
             "In progress", "Done"};
@@ -72,6 +73,10 @@ public class MainActivity extends Activity {
     private boolean night;
     private int accent, bg, card, ink, muted, line, red, amber, green;
     private int headerTop, bottomBase;
+    private OfflineVoice offlineVoice;
+    private boolean downloading = false;
+    private String downloadStatus = "";
+    private TextView downloadView; // progress text in the open download dialog, if any
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -89,10 +94,18 @@ public class MainActivity extends Activity {
         green = night ? Color.parseColor("#6FD08C") : Color.parseColor("#2E7D32");
 
         lang = TaskStore.getLang(this);
+        offlineVoice = new OfflineVoice(this);
+        if (TaskStore.getEngine(this).equals("offline")) offlineVoice.preload(lang);
         Reminders.createChannel(this);
         Reminders.rescheduleAll(this);
         setContentView(buildUi());
         setUpEdgeToEdge();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (offlineVoice != null && offlineVoice.isRecording()) offlineVoice.stop();
     }
 
     @Override
@@ -115,16 +128,30 @@ public class MainActivity extends Activity {
         header.setBackgroundColor(night ? Color.parseColor("#1A1A1A") : accent);
         headerTop = dp(16);
         header.setPadding(dp(20), headerTop, dp(20), dp(14));
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText("Voice Tasks");
         title.setTextSize(26);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(Color.WHITE);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView gear = new TextView(this);
+        gear.setText("⚙");
+        gear.setTextSize(24);
+        gear.setTextColor(Color.WHITE);
+        gear.setGravity(Gravity.CENTER);
+        gear.setContentDescription("Voice settings");
+        gear.setMinWidth(dp(44));
+        gear.setMinHeight(dp(44));
+        gear.setOnClickListener(v -> showVoiceSettings());
+        titleRow.addView(gear);
         statsView = new TextView(this);
         statsView.setTextSize(14);
         statsView.setTextColor(Color.parseColor("#FFE3D8"));
         statsView.setPadding(0, dp(2), 0, 0);
-        header.addView(title);
+        header.addView(titleRow);
         header.addView(statsView);
         root.addView(header);
 
@@ -192,7 +219,7 @@ public class MainActivity extends Activity {
         micButton.setTypeface(Typeface.DEFAULT_BOLD);
         micButton.setStateListAnimator(null);
         micButton.setBackground(rounded(accent, 0, dp(28)));
-        micButton.setOnClickListener(v -> startListening());
+        micButton.setOnClickListener(v -> onMicTap());
         LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(0, dp(56), 1f);
         micLp.leftMargin = dp(10);
         micRow.addView(micButton, micLp);
@@ -237,13 +264,210 @@ public class MainActivity extends Activity {
         View gap = new View(this);
         langRow.addView(gap, new LinearLayout.LayoutParams(dp(6), 1));
         langRow.addView(chip("ಕನ್ನಡ", lang.startsWith("kn"), accent, v -> setLang("kn-IN")));
-        micButton.setText(lang.startsWith("kn") ? "🎤  ಕೆಲಸ ಹೇಳಿ" : "🎤  Speak a task");
+        setMicIdle();
     }
 
     private void setLang(String l) {
+        if (offlineVoice != null && offlineVoice.isRecording()) return;
         lang = l;
         TaskStore.setLang(this, l);
         renderLangToggle();
+        if (TaskStore.getEngine(this).equals("offline")) offlineVoice.preload(lang);
+    }
+
+    private void setMicIdle() {
+        micButton.setEnabled(true);
+        micButton.setAlpha(1f);
+        micButton.setBackground(rounded(accent, 0, dp(28)));
+        micButton.setText(lang.startsWith("kn") ? "🎤  ಕೆಲಸ ಹೇಳಿ" : "🎤  Speak a task");
+    }
+
+    // ================= Voice =================
+
+    private void onMicTap() {
+        if (offlineVoice.isRecording()) { offlineVoice.stop(); return; }
+        if (!TaskStore.getEngine(this).equals("offline")) { startListening(); return; }
+        ModelManager.Model m = ModelManager.forLang(lang);
+        if (!ModelManager.isReady(this, m)) {
+            if (downloading) { showDownloadDialog(); return; }
+            new AlertDialog.Builder(this)
+                    .setTitle("Download " + m.label + " voice model?")
+                    .setMessage("Offline voice needs a one-time download of " + m.sizeLabel
+                            + ". After that, speech is understood on your phone: free, no limits, "
+                            + "works without internet. Wi-Fi recommended.")
+                    .setPositiveButton("Download", (d, w) -> startDownload(m))
+                    .setNeutralButton("Use Google voice now", (d, w) -> startListening())
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        startOffline();
+    }
+
+    private void startOffline() {
+        final boolean kn = lang.startsWith("kn");
+        offlineVoice.listen(lang, new OfflineVoice.Listener() {
+            @Override public void onListening() {
+                micButton.setBackground(rounded(red, 0, dp(28)));
+                micButton.setText(kn ? "●  ಕೇಳುತ್ತಿದೆ… ಮುಗಿದಾಗ ಒತ್ತಿ" : "●  Listening… tap when done");
+            }
+            @Override public void onLevel(float level) {
+                micButton.setAlpha(0.65f + 0.35f * level);
+            }
+            @Override public void onProcessing() {
+                micButton.setAlpha(1f);
+                micButton.setEnabled(false);
+                micButton.setBackground(rounded(muted, 0, dp(28)));
+                micButton.setText(kn ? "ಅರ್ಥ ಮಾಡಿಕೊಳ್ಳುತ್ತಿದೆ…" : "Understanding…");
+            }
+            @Override public void onResult(String text) {
+                setMicIdle();
+                if (text.isEmpty()) {
+                    Toast.makeText(MainActivity.this, kn ? "ಏನೂ ಕೇಳಿಸಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ."
+                            : "Didn't catch that. Try again, a little closer to the phone.",
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    addTask(text);
+                }
+            }
+            @Override public void onError(String message) {
+                setMicIdle();
+                Toast.makeText(MainActivity.this, "Voice error: " + message, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void startDownload(final ModelManager.Model m) {
+        if (downloading) { showDownloadDialog(); return; }
+        downloading = true;
+        downloadStatus = "Starting " + m.label + " download…";
+        showDownloadDialog();
+        new Thread(() -> {
+            try {
+                ModelManager.download(this, m, (done, total) -> {
+                    long t = total > 0 ? total : (m == ModelManager.KANNADA ? 197_595_728L : 174_610_057L);
+                    int pct = (int) Math.min(100, done * 100 / t);
+                    downloadStatus = m.label + " model: " + pct + "%  (" + (done >> 20) + " of " + (t >> 20) + " MB)";
+                    runOnUiThread(() -> { if (downloadView != null) downloadView.setText(downloadStatus); });
+                });
+                runOnUiThread(() -> {
+                    downloading = false;
+                    downloadStatus = "";
+                    if (downloadView != null) downloadView.setText(m.label + " model ready ✓  Tap the mic and speak.");
+                    Toast.makeText(this, m.label + " voice model ready", Toast.LENGTH_SHORT).show();
+                    offlineVoice.preload(lang);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    downloading = false;
+                    downloadStatus = "";
+                    String msg = "Download failed: " + e.getMessage() + ". Check your internet and try again.";
+                    if (downloadView != null) downloadView.setText(msg);
+                    else Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                });
+            }
+        }, "model-download").start();
+    }
+
+    private void showDownloadDialog() {
+        TextView tv = new TextView(this);
+        tv.setText(downloadStatus);
+        tv.setTextSize(16);
+        tv.setPadding(dp(24), dp(16), dp(24), dp(8));
+        downloadView = tv;
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("Voice model")
+                .setView(tv)
+                .setMessage("Keep the app open until it finishes.")
+                .setPositiveButton("Hide", null)
+                .create();
+        d.setOnDismissListener(x -> { if (downloadView == tv) downloadView = null; });
+        d.show();
+    }
+
+    private void showVoiceSettings() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(8));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        final AlertDialog[] dlg = new AlertDialog[1];
+
+        box.addView(fieldLabel("Speech recognition"));
+        LinearLayout engRow = new LinearLayout(this);
+        String engine = TaskStore.getEngine(this);
+        engRow.addView(spaced(chip("Offline (on phone)", engine.equals("offline"), accent, v -> {
+            TaskStore.setEngine(this, "offline");
+            offlineVoice.preload(lang);
+            dlg[0].dismiss();
+            showVoiceSettings();
+        })));
+        engRow.addView(spaced(chip("Google voice", engine.equals("google"), accent, v -> {
+            TaskStore.setEngine(this, "google");
+            offlineVoice.unload();
+            dlg[0].dismiss();
+            showVoiceSettings();
+        })));
+        box.addView(engRow);
+        TextView note = new TextView(this);
+        note.setText(engine.equals("offline")
+                ? "Private and free, with no limits. Works without internet once the model is downloaded."
+                : "Uses your phone's Google speech service. Needs internet for best results.");
+        note.setTextColor(muted);
+        note.setTextSize(13);
+        note.setPadding(0, dp(6), 0, 0);
+        box.addView(note);
+
+        box.addView(fieldLabel("Offline voice models"));
+        for (ModelManager.Model m : new ModelManager.Model[]{ModelManager.KANNADA, ModelManager.ENGLISH}) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            boolean ready = ModelManager.isReady(this, m);
+            TextView name = new TextView(this);
+            name.setText(m.label + " · " + m.sizeLabel + (ready ? "  ✓ ready" : ""));
+            name.setTextColor(ink);
+            name.setTextSize(15);
+            row.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            Button b = new Button(this);
+            b.setAllCaps(false);
+            if (ready) {
+                b.setText("Delete");
+                b.setOnClickListener(v -> new AlertDialog.Builder(this)
+                        .setMessage("Delete the " + m.label + " voice model? You can download it again later.")
+                        .setPositiveButton("Delete", (d2, w2) -> {
+                            offlineVoice.unload();
+                            ModelManager.delete(this, m);
+                            dlg[0].dismiss();
+                            showVoiceSettings();
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show());
+            } else {
+                b.setText(downloading ? "Downloading…" : "Download");
+                b.setOnClickListener(v -> { dlg[0].dismiss(); startDownload(m); });
+            }
+            row.addView(b);
+            box.addView(row);
+        }
+        TextView credit = new TextView(this);
+        credit.setText("Models: AI4Bharat IndicConformer (Kannada, MIT licence) and NVIDIA NeMo "
+                + "Fast Conformer (English, CC-BY-4.0), run with sherpa-onnx.");
+        credit.setTextColor(muted);
+        credit.setTextSize(12);
+        credit.setPadding(0, dp(12), 0, 0);
+        box.addView(credit);
+
+        dlg[0] = new AlertDialog.Builder(this)
+                .setTitle("Voice settings")
+                .setView(sv)
+                .setPositiveButton("Done", null)
+                .create();
+        dlg[0].show();
     }
 
     // ================= List =================
@@ -704,6 +928,11 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_MIC) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startOffline();
+            else Toast.makeText(this, "Voice input needs microphone permission.", Toast.LENGTH_LONG).show();
+            return;
+        }
         if (requestCode == REQ_NOTIF) {
             if (results.length > 0 && results[0] != PackageManager.PERMISSION_GRANTED) {
                 Toast.makeText(this, "Reminders need notification permission.", Toast.LENGTH_LONG).show();
