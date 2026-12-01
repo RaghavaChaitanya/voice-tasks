@@ -10,8 +10,10 @@ android {
         applicationId 'com.raghava.voicetasks'
         minSdk 24
         targetSdk 35
-        versionCode 2
-        versionName '1.1'
+        versionCode 3
+        versionName '1.2'
+        // Real phones only; keeps the APK smaller.
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
     }
 
     // Fixed key so every new APK installs as an update over the previous one.
@@ -37,4 +39,11 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // Offline speech engine (k2-fsa sherpa-onnx, Apache-2.0). The workflow downloads
+    // sherpa-onnx-2.0.3.aar from the official GitHub release into app/libs/.
+    implementation files('libs/sherpa-onnx.aar')
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.24'
 }
