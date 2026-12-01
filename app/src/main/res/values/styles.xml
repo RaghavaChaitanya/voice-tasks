@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light theme (dark theme lives in values-night). -->
+    <style name="AppTheme" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:colorAccent">#E0572B</item>
+        <item name="android:statusBarColor">#C4461D</item>
+    </style>
+</resources>
