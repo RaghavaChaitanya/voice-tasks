@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simple app icon: orange circle with a white microphone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#E0572B"
+        android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M54,26c-6,0 -10,4.5 -10,10v18c0,5.5 4,10 10,10s10,-4.5 10,-10V36c0,-5.5 -4,-10 -10,-10z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M36,52h5c0,7.5 6,13 13,13s13,-5.5 13,-13h5c0,9 -6.5,16.5 -15.5,17.8V78h-5v-8.2C42.5,68.5 36,61 36,52z" />
+</vector>
