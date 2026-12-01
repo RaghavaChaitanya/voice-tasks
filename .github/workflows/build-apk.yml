@@ -30,6 +30,12 @@ jobs:
             echo "::warning::SIGNING_KEY_B64 secret not set - using a temporary key (updates will not install over older APKs)"
           fi
 
+      - name: Download offline speech engine
+        run: |
+          mkdir -p app/libs
+          curl -sSL -o app/libs/sherpa-onnx.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar
+          echo "4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50  app/libs/sherpa-onnx.aar" | sha256sum -c -
+
       - name: Build APK
         run: gradle assembleRelease --no-daemon
 
