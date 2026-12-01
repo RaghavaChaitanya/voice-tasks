@@ -33,11 +33,60 @@ public final class SmartParser {
     private static final Pattern EN_TIME_24 = Pattern.compile(
             "\\b(?:at|by)\\s+(\\d{1,2})[:.](\\d{2})\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern KN_TIME = Pattern.compile(
-            "(\\d{1,2})(?:[:.](\\d{2}))?\\s*(?:ಗಂಟೆ|ಕ್ಕೆ|ಕೆ)");
+            "(\\d{1,2})(?:[:.](\\d{2}))?\\s*(?:ಗಂಟೆ|ಗಂತೆ|ಕ್ಕೆ|ಕೆ)");
+    /** "at 5" / "at 5:30" with no am/pm. */
+    private static final Pattern EN_AT = Pattern.compile(
+            "\\bat\\s+(\\d{1,2})(?:[:.](\\d{2}))?\\b", Pattern.CASE_INSENSITIVE);
+
+    // Offline speech models write numbers as words.
+    private static final String[] EN_NUM = {"one", "two", "three", "four", "five", "six",
+            "seven", "eight", "nine", "ten", "eleven", "twelve"};
+    private static final String[] KN_NUM = {"ಒಂದು", "ಎರಡು", "ಮೂರು", "ನಾಲ್ಕು", "ಐದು", "ಆರು",
+            "ಏಳು", "ಎಂಟು", "ಒಂಬತ್ತು", "ಹತ್ತು", "ಹನ್ನೊಂದು", "ಹನ್ನೆರಡು"};
+    private static final String[] KN_HALF = {"ಒಂದೂವರೆ", "ಎರಡೂವರೆ", "ಮೂರೂವರೆ", "ನಾಲ್ಕೂವರೆ",
+            "ಐದೂವರೆ", "ಆರೂವರೆ", "ಏಳೂವರೆ", "ಎಂಟೂವರೆ", "ಒಂಬತ್ತೂವರೆ", "ಹತ್ತೂವರೆ",
+            "ಹನ್ನೊಂದೂವರೆ", "ಹನ್ನೆರಡೂವರೆ"};
+
+    /** "five thirty pm" -> "5:30 pm", "ಆರೂವರೆ ಗಂಟೆಗೆ" -> "6:30 ಗಂಟೆಗೆ". */
+    static String numbersToDigits(String s) {
+        String nums = String.join("|", EN_NUM);
+        Matcher m = Pattern.compile("(?i)\\b(" + nums + ")(?:\\s+(fifteen|thirty|forty[- ]five))?"
+                + "(?=\\s*(?:a\\.?\\s?m\\b|p\\.?\\s?m\\b|o'?\\s?clock\\b))").matcher(s);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            int h = indexOf(EN_NUM, m.group(1).toLowerCase(Locale.ENGLISH)) + 1;
+            String mins = m.group(2) == null ? "" : m.group(2).toLowerCase(Locale.ENGLISH);
+            String mm = mins.isEmpty() ? "" : mins.startsWith("fif") ? ":15" : mins.startsWith("thi") ? ":30" : ":45";
+            m.appendReplacement(sb, h + mm);
+        }
+        m.appendTail(sb);
+        s = sb.toString().replaceAll("(?i)\\b(\\d{1,2}(?::\\d{2})?)\\s*o'?\\s?clock\\b", "$1");
+        // "at five" (no am/pm)
+        m = Pattern.compile("(?i)\\b(at|by)\\s+(" + nums + ")\\b").matcher(s);
+        sb = new StringBuffer();
+        while (m.find()) {
+            m.appendReplacement(sb, m.group(1) + " " + (indexOf(EN_NUM, m.group(2).toLowerCase(Locale.ENGLISH)) + 1));
+        }
+        m.appendTail(sb);
+        s = sb.toString();
+        // Kannada: only before ಗಂಟೆ, so other uses of the words are left alone
+        for (int i = 0; i < 12; i++) {
+            s = s.replaceAll(Pattern.quote(KN_HALF[i]) + "(\\s*ಗಂ)", (i + 1) + ":30$1");
+        }
+        for (int i = 11; i >= 0; i--) {
+            s = s.replaceAll(Pattern.quote(KN_NUM[i]) + "(\\s*ಗಂ)", (i + 1) + "$1");
+        }
+        return s;
+    }
+
+    private static int indexOf(String[] a, String v) {
+        for (int i = 0; i < a.length; i++) if (a[i].equals(v)) return i;
+        return -1;
+    }
 
     public static Result parse(String input) {
         Result r = new Result();
-        String s = normaliseDigits(input == null ? "" : input.trim());
+        String s = numbersToDigits(normaliseDigits(input == null ? "" : input.trim()));
         String lower = s.toLowerCase(Locale.ENGLISH);
         Calendar now = Calendar.getInstance();
         Calendar day = null;   // the date, if any
@@ -95,6 +144,21 @@ public final class SmartParser {
                 if (h < 24 && min < 60) {
                     hour = h; minute = min;
                     s = (s.substring(0, m24.start()) + " " + s.substring(m24.end()));
+                }
+            } else if (EN_AT.matcher(s).find()) {
+                Matcher ma = EN_AT.matcher(s);
+                ma.find();
+                int h = Integer.parseInt(ma.group(1));
+                int min = ma.group(2) == null ? 0 : Integer.parseInt(ma.group(2));
+                if (h >= 1 && h <= 12 && min < 60) {
+                    boolean pm = has(lower, "evening") || has(lower, "night") || has(lower, "afternoon")
+                            || (!has(lower, "morning") && h <= 7);
+                    hour = (h % 12) + (pm ? 12 : 0);
+                    minute = min;
+                    s = (s.substring(0, ma.start()) + " " + s.substring(ma.end()));
+                } else if (h >= 13 && h < 24 && min < 60) {
+                    hour = h; minute = min;
+                    s = (s.substring(0, ma.start()) + " " + s.substring(ma.end()));
                 }
             } else {
                 Matcher mk = KN_TIME.matcher(s);
