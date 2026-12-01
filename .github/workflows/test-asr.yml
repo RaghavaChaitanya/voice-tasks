@@ -1,0 +1,48 @@
+name: Test offline speech models
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q espeak-ng
+          pip install -q sherpa-onnx==2.0.3 soundfile numpy
+
+      - name: Download models
+        run: |
+          B=https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/main
+          mkdir -p kn en
+          curl -sSL -o kn/model.int8.onnx $B/kn/model.int8.onnx
+          curl -sSL -o kn/tokens.txt $B/tokens.txt
+          curl -sSL -o en/model.int8.onnx $B/en/model.int8.onnx
+          curl -sSL -o en/tokens.txt $B/en/tokens.txt
+          ls -l kn en
+          sha256sum kn/* en/*
+
+      - name: Make test speech
+        run: |
+          espeak-ng -v kn -s 140 -w kn1.wav "ನಾಳೆ ಸಂಜೆ ಆರು ಗಂಟೆಗೆ ಬ್ಯಾಂಕಿಗೆ ಹೋಗಬೇಕು"
+          espeak-ng -v kn -s 140 -w kn2.wav "ಇವತ್ತು ಅಮ್ಮನಿಗೆ ಫೋನ್ ಮಾಡು"
+          espeak-ng -v en-us -s 150 -w en1.wav "Pay the electricity bill tomorrow at five pm"
+
+      - name: Run recognition
+        run: |
+          cat > t.py <<'EOF'
+          import sherpa_onnx, soundfile as sf, time
+          def rec(d):
+              return sherpa_onnx.OfflineRecognizer.from_nemo_ctc(
+                  model=f"{d}/model.int8.onnx", tokens=f"{d}/tokens.txt",
+                  num_threads=2, decoding_method="greedy_search")
+          for d, files in [("kn", ["kn1.wav", "kn2.wav"]), ("en", ["en1.wav"])]:
+              t0 = time.time(); r = rec(d); print(d, "load s", round(time.time() - t0, 2))
+              for f in files:
+                  a, sr = sf.read(f, dtype="float32")
+                  s = r.create_stream(); s.accept_waveform(sr, a)
+                  t0 = time.time(); r.decode_stream(s)
+                  print(f, "->", repr(s.result.text), "decode s", round(time.time() - t0, 2))
+          EOF
+          python t.py
